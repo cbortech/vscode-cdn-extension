@@ -4,9 +4,15 @@
  * Safety model: the formatter only rewrites documents it can parse cleanly,
  * and it verifies that the formatted output encodes to exactly the same CBOR
  * bytes (and keeps at least as many comments) before returning it. On any
- * doubt it returns `null`, which the extension surfaces as "no edits".
+ * doubt it returns no text but a reason, which the extension surfaces as "no
+ * edits" plus a status bar message.
  */
-import { CBOR, type FromCDNOptions, type ToCDNOptions } from '@cbortech/cbor';
+import {
+  CBOR,
+  CdnSyntaxError,
+  type FromCDNOptions,
+  type ToCDNOptions,
+} from '@cbortech/cbor';
 import type { CborItem } from '@cbortech/cbor/ast';
 import { tokenizeLenient } from '@cbortech/cbor/cdn';
 import type { TopLevelMode } from './diagnostics';
@@ -61,8 +67,23 @@ export interface FormatSettings {
   extensions?: ExtensionSettings;
 }
 
+export interface FormatResult {
+  /** The formatted text, or `null` when the document must be left alone. */
+  formatted: string | null;
+  /**
+   * Why the document was not formatted, as a phrase to show the user.
+   * `undefined` on success, and when there was simply nothing to format.
+   */
+  refusal?: string;
+}
+
+/** `tryFormatCdn` for callers that don't need the reason for a refusal. */
 export function formatCdn(text: string, s: FormatSettings): string | null {
-  if (text.trim() === '') return null;
+  return tryFormatCdn(text, s).formatted;
+}
+
+export function tryFormatCdn(text: string, s: FormatSettings): FormatResult {
+  if (text.trim() === '') return { formatted: null };
 
   const preserveComments = s.comments !== 'strip';
   const { builtinExtensions, extensions } = resolveExtensions(s.extensions);
@@ -105,14 +126,28 @@ export function formatCdn(text: string, s: FormatSettings): string | null {
       s.topLevel === 'item'
         ? CBOR.fromCDN(text, fromOptions).toCDN(toOptions)
         : formatSequence(text, fromOptions, toOptions);
-  } catch {
-    return null;
+  } catch (e) {
+    return { formatted: null, refusal: describeFailure(e, text) };
   }
 
   if (!formatted.endsWith('\n')) formatted += '\n';
-  if (!verifyRoundTrip(text, formatted, s, { builtinExtensions, extensions }))
-    return null;
-  return formatted;
+  const refusal = verifyRoundTrip(text, formatted, s, {
+    builtinExtensions,
+    extensions,
+  });
+  return refusal === undefined ? { formatted } : { formatted: null, refusal };
+}
+
+function describeFailure(e: unknown, text: string): string | undefined {
+  // A comments-only document has no data item to format, but isn't broken
+  // (validateCdn doesn't flag it either).
+  const scan = tokenizeLenient(text);
+  if (scan.tokens.length === 0 && scan.error === undefined) return undefined;
+  // The full message can quote an arbitrarily long token; the position is
+  // enough to find the matching diagnostic.
+  if (e instanceof CdnSyntaxError && e.line !== undefined)
+    return `not valid CDN at line ${e.line}, column ${e.column}`;
+  return e instanceof Error ? e.message : String(e);
 }
 
 function formatSequence(
@@ -149,14 +184,15 @@ function formatSequence(
  * (compared through a canonical single-line re-serialization, which also
  * works for documents containing `...` elisions that cannot be encoded to
  * CBOR bytes), and — when the settings promise losslessness — keep every
- * comment.
+ * comment. Returns the reason when it doesn't, `undefined` when all is well.
  */
 function verifyRoundTrip(
   original: string,
   formatted: string,
   s: FormatSettings,
   parseExtensions: Pick<FromCDNOptions, 'builtinExtensions' | 'extensions'>
-): boolean {
+): string | undefined {
+  const commentsLost = 'comments would be lost';
   // Fixed options so the comparison is independent of the user's style
   // settings; comments are stripped from the comparison on purpose. Both
   // sides must be parsed with the same extension set as the formatting pass,
@@ -186,7 +222,8 @@ function verifyRoundTrip(
         : [...CBOR.fromCDNSeq(text, parseOptions)]
             .map((item) => item.toCDN(canonicalOptions))
             .join(' ');
-    if (canonicalOf(original) !== canonicalOf(formatted)) return false;
+    if (canonicalOf(original) !== canonicalOf(formatted))
+      return 'the data would change';
 
     const commentCount = (text: string): number =>
       tokenizeLenient(text).comments.length;
@@ -195,7 +232,7 @@ function verifyRoundTrip(
     // silently deleted, so refuse regardless of preserveByteString (whose only
     // role in the check below is to excuse comments inside byte strings).
     if (s.indent === '' && s.comments !== 'strip' && commentCount(original) > 0)
-      return false;
+      return commentsLost;
     // Byte-string and app-sequence literals (e.g. h'…', DT<<…>>) can carry
     // comments baked into their interior spelling; the comment is only
     // guaranteed to survive when both the corresponding preserve* option and
@@ -204,10 +241,10 @@ function verifyRoundTrip(
       s.comments === 'preserve' &&
       (s.preserveByteString || s.preserveAppPrefix)
     ) {
-      if (commentCount(formatted) < commentCount(original)) return false;
+      if (commentCount(formatted) < commentCount(original)) return commentsLost;
     }
-    return true;
+    return undefined;
   } catch {
-    return false;
+    return 'the result could not be verified';
   }
 }

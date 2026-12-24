@@ -29,7 +29,8 @@ A live playground for the library is available at
 - **Formatting** (`Format Document`): pretty-prints with your editor's
   indentation settings while preserving comments and the original spelling of
   byte strings. The formatter verifies that the formatted text still parses to
-  the same data before touching your document, and does nothing otherwise.
+  the same data before touching your document; otherwise it leaves the document
+  alone and shows the reason in the status bar.
 
 ## Settings
 

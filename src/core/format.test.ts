@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCdn, type FormatSettings } from './format';
+import { formatCdn, tryFormatCdn, type FormatSettings } from './format';
 
 const defaults: FormatSettings = {
   topLevel: 'item',
@@ -248,6 +248,45 @@ describe('formatCdn (extension literals and string options)', () => {
   // CDDL schema) counts as a leaf, not as the [prefix, text] array it wraps.
   it('keeps unresolved single-word app-string literals inline', () => {
     expect(formatCdn("[e'alg',1]", defaults)).toBe("[e'alg', 1]\n");
+  });
+});
+
+describe('tryFormatCdn (refusal reasons)', () => {
+  it('gives no reason on success', () => {
+    expect(tryFormatCdn('[1,2]', defaults)).toEqual({ formatted: '[1, 2]\n' });
+  });
+
+  it.each(['', ' \n', '# only a comment\n', '/* a */ // b'])(
+    'gives no reason when there is nothing to format: %j',
+    (text) => {
+      for (const topLevel of ['item', 'sequence'] as const) {
+        const result = tryFormatCdn(text, { ...defaults, topLevel });
+        expect(result.formatted).toBeNull();
+        expect(result.refusal).toBeUndefined();
+      }
+    }
+  );
+
+  it('points at the position of a syntax error', () => {
+    for (const topLevel of ['item', 'sequence'] as const) {
+      expect(tryFormatCdn('{\n  "a": }', { ...defaults, topLevel })).toEqual({
+        formatted: null,
+        refusal: 'not valid CDN at line 2, column 8',
+      });
+    }
+  });
+
+  it('reports comments that would be lost', () => {
+    expect(tryFormatCdn('[1] # note', { ...defaults, indent: '' })).toEqual({
+      formatted: null,
+      refusal: 'comments would be lost',
+    });
+  });
+
+  it('reports data that would change', () => {
+    expect(
+      tryFormatCdn("float'7e01'", { ...defaults, floatFormat: 'decimal' })
+    ).toEqual({ formatted: null, refusal: 'the data would change' });
   });
 });
 
