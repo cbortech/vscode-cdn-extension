@@ -6,10 +6,12 @@
 import * as vscode from 'vscode';
 import { validateCdn, type TopLevelMode } from './core/diagnostics';
 import { EXTENSION_NAMES, type ExtensionSettings } from './core/extensions';
-import { formatCdn, type FormatSettings } from './core/format';
+import { tryFormatCdn, type FormatSettings } from './core/format';
+import { RefusalMessages } from './core/refusals';
 
 const LANGUAGE_ID = 'cdn';
 const VALIDATE_DEBOUNCE_MS = 300;
+const REFUSAL_MESSAGE_MS = 10_000;
 
 function readExtensionSettings(
   config: vscode.WorkspaceConfiguration
@@ -104,6 +106,16 @@ export function activate(context: vscode.ExtensionContext): void {
     validateNow(document);
   }
 
+  // Returning no edits looks the same to the user whether the document was
+  // already formatted or the formatter backed out, so say so in the latter
+  // case. The status bar rather than a notification: with format-on-save this
+  // happens on every save of a document that is still being edited.
+  const refusals = new RefusalMessages(
+    (message) => vscode.window.setStatusBarMessage(message),
+    REFUSAL_MESSAGE_MS
+  );
+  context.subscriptions.push(refusals);
+
   context.subscriptions.push(
     vscode.languages.registerDocumentFormattingEditProvider(LANGUAGE_ID, {
       provideDocumentFormattingEdits(
@@ -164,7 +176,14 @@ export function activate(context: vscode.ExtensionContext): void {
           extensions: readExtensionSettings(config),
         };
         const text = document.getText();
-        const formatted = formatCdn(text, settings);
+        const { formatted, refusal } = tryFormatCdn(text, settings);
+        // The path goes last: it can be long, and the reason matters more if
+        // the status bar runs out of room.
+        const path = vscode.workspace.asRelativePath(document.uri);
+        refusals.update(
+          document.uri.toString(),
+          refusal && `$(warning) CDN: not formatted — ${refusal} (${path})`
+        );
         if (formatted === null || formatted === text) return [];
         const fullRange = new vscode.Range(
           document.positionAt(0),

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Formatter: when `Format Document` leaves a document untouched because it is
+  not valid CDN, or because formatting would lose comments or change the data,
+  the reason is now shown in the status bar for a few seconds. Previously
+  nothing happened at all.
+
 ## 0.27.2
 
 - Update `@cbortech/cbor` to 0.27.2.
