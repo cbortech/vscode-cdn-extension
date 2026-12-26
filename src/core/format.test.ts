@@ -299,10 +299,10 @@ describe('formatCdn (sequence mode)', () => {
     ).toBe('1\n2\n[\n  3,\n  4\n]\n');
   });
 
-  it('keeps orphan comments after the last item', () => {
-    const out = formatCdn('1, 2 # same line\n# orphan', seq);
-    expect(out).toContain('# same line');
-    expect(out).toContain('# orphan');
+  it('keeps orphan comments after the last item, once', () => {
+    expect(formatCdn('1, 2 # same line\n# orphan\n\n/* x */', seq)).toBe(
+      '1\n2 # same line\n# orphan\n/* x */\n'
+    );
   });
 
   it('returns null on a syntax error', () => {

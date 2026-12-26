@@ -160,17 +160,23 @@ function formatSequence(
 
   const parts = items.map((item) => item.toCDN(toOptions));
 
-  // fromCDNSeq drops comments that follow the last item on later lines
-  // (they belong to no item). Re-attach them verbatim so formatting never
-  // loses a comment.
+  // Up to version 0.27.3 of the library, fromCDNSeq drops comments that follow
+  // the last item on later lines. Re-attach them verbatim so formatting never
+  // loses a comment. Later versions give them to the last item, which has
+  // written them already.
   if (fromOptions.preserveComments) {
-    const lastEnd = items[items.length - 1].end ?? text.length;
+    const last = items[items.length - 1];
+    const lastEnd = last.end ?? text.length;
+    const written = new Set(last.comments?.trailing?.map((c) => c.start));
     const tail = text.slice(lastEnd);
     const scan = tokenizeLenient(tail);
     for (const c of scan.comments) {
       // Comments on the same line as the last item were already attached to
       // it as trailing comments; only comments after a newline are orphans.
-      if (tail.slice(0, c.start).includes('\n')) {
+      if (
+        tail.slice(0, c.start).includes('\n') &&
+        !written.has(lastEnd + c.start)
+      ) {
         parts.push(tail.slice(c.start, c.end).trimEnd());
       }
     }
