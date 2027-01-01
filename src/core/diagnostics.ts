@@ -14,12 +14,12 @@ import {
   CborTextString,
   type CborItem,
 } from '@cbortech/cbor/ast';
-import { tokenizeLenient } from '@cbortech/cbor/cdn';
 import {
   disabledExtensionForPrefix,
   resolveExtensions,
   type ExtensionSettings,
 } from './extensions';
+import { scanCdn } from './scan';
 
 /**
  * CBOR tag for an unrecognized CDN application extension (CPA999,
@@ -60,7 +60,7 @@ export function validateCdn(
 ): CdnDiagnostic[] {
   // An empty / comments-only document produces no diagnostics: transient
   // states while typing should not be flagged as broken documents.
-  const scan = tokenizeLenient(text);
+  const scan = scanCdn(text, mode);
   if (scan.tokens.length === 0 && scan.error === undefined) return [];
 
   const diagnostics: CdnDiagnostic[] = [];
@@ -209,7 +209,8 @@ function errorToDiagnostic(e: unknown, text: string): CdnDiagnostic {
  *   an unterminated string literal): widen to one character — forward when
  *   possible, otherwise backward over the last character of the document.
  * - No endOffset (some warnings only carry a start offset): underline the run
- *   of non-blank characters starting at offset, at least one character.
+ *   of non-blank characters starting at offset, at least one character. A
+ *   record separator (U+001E) counts as blank, as it does in a sequence.
  */
 function resolveRange(
   text: string,
@@ -224,7 +225,7 @@ function resolveRange(
     end = start; // zero-width; widened below
   } else {
     end = start;
-    while (end < text.length && !/[\s,\]})]/.test(text[end])) end++;
+    while (end < text.length && !/[\s\x1e,\]})]/.test(text[end])) end++;
   }
   if (end <= start) {
     if (start < text.length) return { start, end: start + 1 };

@@ -6,6 +6,14 @@
   not valid CDN, or because formatting would lose comments or change the data,
   the reason is now shown in the status bar for a few seconds. Previously
   nothing happened at all.
+- Formatter: comments that follow the last item of a sequence are no longer
+  deleted when they come after a record separator (U+001E, RFC 7464).
+- Formatter: a document is now left untouched whenever formatting would lose
+  one of its comments, unless `cdn.format.comments` is `strip`. Previously
+  this was not checked for `c-style` and `cdn-style`, nor with both
+  `cdn.format.preserveByteString` and `cdn.format.preserveAppPrefix` off.
+- Validation: the underline of a problem in a sequence now ends at a record
+  separator instead of running on into the following items.
 
 ## 0.27.2
 
