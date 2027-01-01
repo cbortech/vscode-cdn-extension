@@ -14,16 +14,16 @@ import {
   type ToCDNOptions,
 } from '@cbortech/cbor';
 import type { CborItem } from '@cbortech/cbor/ast';
-import { tokenizeLenient } from '@cbortech/cbor/cdn';
 import type { TopLevelMode } from './diagnostics';
 import { resolveExtensions, type ExtensionSettings } from './extensions';
+import { scanCdn } from './scan';
 
 export interface FormatSettings {
   topLevel: TopLevelMode;
   /**
    * Resolved indentation string, e.g. '  ' or '\t'. An empty string yields
-   * single-line output (the serializer strips comments there, so documents
-   * with comments refuse to format unless `comments` is 'strip').
+   * single-line output. The serializer strips comments there, so documents
+   * that would lose one refuse to format unless `comments` is 'strip'.
    */
   indent: string;
   commas: 'comma' | 'none' | 'trailing';
@@ -127,7 +127,7 @@ export function tryFormatCdn(text: string, s: FormatSettings): FormatResult {
         ? CBOR.fromCDN(text, fromOptions).toCDN(toOptions)
         : formatSequence(text, fromOptions, toOptions);
   } catch (e) {
-    return { formatted: null, refusal: describeFailure(e, text) };
+    return { formatted: null, refusal: describeFailure(e, text, s.topLevel) };
   }
 
   if (!formatted.endsWith('\n')) formatted += '\n';
@@ -138,10 +138,14 @@ export function tryFormatCdn(text: string, s: FormatSettings): FormatResult {
   return refusal === undefined ? { formatted } : { formatted: null, refusal };
 }
 
-function describeFailure(e: unknown, text: string): string | undefined {
+function describeFailure(
+  e: unknown,
+  text: string,
+  mode: TopLevelMode
+): string | undefined {
   // A comments-only document has no data item to format, but isn't broken
   // (validateCdn doesn't flag it either).
-  const scan = tokenizeLenient(text);
+  const scan = scanCdn(text, mode);
   if (scan.tokens.length === 0 && scan.error === undefined) return undefined;
   // The full message can quote an arbitrarily long token; the position is
   // enough to find the matching diagnostic.
@@ -169,7 +173,7 @@ function formatSequence(
     const lastEnd = last.end ?? text.length;
     const written = new Set(last.comments?.trailing?.map((c) => c.start));
     const tail = text.slice(lastEnd);
-    const scan = tokenizeLenient(tail);
+    const scan = scanCdn(tail, 'sequence');
     for (const c of scan.comments) {
       // Comments on the same line as the last item were already attached to
       // it as trailing comments; only comments after a newline are orphans.
@@ -189,8 +193,8 @@ function formatSequence(
  * The formatted text must parse back to the same data as the original
  * (compared through a canonical single-line re-serialization, which also
  * works for documents containing `...` elisions that cannot be encoded to
- * CBOR bytes), and — when the settings promise losslessness — keep every
- * comment. Returns the reason when it doesn't, `undefined` when all is well.
+ * CBOR bytes), and — unless comments are to be stripped — keep every comment.
+ * Returns the reason when it doesn't, `undefined` when all is well.
  */
 function verifyRoundTrip(
   original: string,
@@ -198,7 +202,6 @@ function verifyRoundTrip(
   s: FormatSettings,
   parseExtensions: Pick<FromCDNOptions, 'builtinExtensions' | 'extensions'>
 ): string | undefined {
-  const commentsLost = 'comments would be lost';
   // Fixed options so the comparison is independent of the user's style
   // settings; comments are stripped from the comparison on purpose. Both
   // sides must be parsed with the same extension set as the formatting pass,
@@ -231,24 +234,18 @@ function verifyRoundTrip(
     if (canonicalOf(original) !== canonicalOf(formatted))
       return 'the data would change';
 
+    // Whatever the style, no comment may be lost unless the user asked for
+    // that: single-line output (empty indent) has none, other notation for a
+    // literal may have no room for them, and up to version 0.27.3 the library
+    // drops some in sequences. Comments inside byte strings (h'01 # note')
+    // are not counted: whether they stay is up to preserveByteString.
     const commentCount = (text: string): number =>
-      tokenizeLenient(text).comments.length;
-    // Single-line output (empty indent) cannot carry comments at all — the
-    // serializer strips every one of them. Any comment in the source would be
-    // silently deleted, so refuse regardless of preserveByteString (whose only
-    // role in the check below is to excuse comments inside byte strings).
-    if (s.indent === '' && s.comments !== 'strip' && commentCount(original) > 0)
-      return commentsLost;
-    // Byte-string and app-sequence literals (e.g. h'…', DT<<…>>) can carry
-    // comments baked into their interior spelling; the comment is only
-    // guaranteed to survive when both the corresponding preserve* option and
-    // preserveComments are on, so only check comment counts in that case.
+      scanCdn(text, s.topLevel).comments.length;
     if (
-      s.comments === 'preserve' &&
-      (s.preserveByteString || s.preserveAppPrefix)
-    ) {
-      if (commentCount(formatted) < commentCount(original)) return commentsLost;
-    }
+      s.comments !== 'strip' &&
+      commentCount(formatted) < commentCount(original)
+    )
+      return 'comments would be lost';
     return undefined;
   } catch {
     return 'the result could not be verified';

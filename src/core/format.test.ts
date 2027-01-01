@@ -104,8 +104,7 @@ describe('formatCdn (item mode)', () => {
 
   it('refuses to format with an empty indent when comments would be lost', () => {
     // Single-line output strips comments; the round-trip check must reject
-    // that rather than drop them — independent of preserveByteString, which
-    // only excuses comments inside byte-string spellings.
+    // that rather than drop them, whatever the other settings.
     expect(formatCdn('[1] # note', { ...defaults, indent: '' })).toBeNull();
     expect(
       formatCdn('[1] # note', {
@@ -283,6 +282,36 @@ describe('tryFormatCdn (refusal reasons)', () => {
     });
   });
 
+  const notation = { preserveByteString: false, preserveAppPrefix: false };
+
+  it.each<Partial<FormatSettings>>([
+    { comments: 'preserve' },
+    { comments: 'c-style' },
+    { comments: 'cdn-style' },
+    { comments: 'preserve', ...notation },
+    { comments: 'c-style', ...notation },
+  ])('never loses a comment silently with %o', (settings) => {
+    const seq: FormatSettings = {
+      ...defaults,
+      topLevel: 'sequence',
+      ...settings,
+    };
+    // Up to version 0.27.3, the library drops these comments (the last one
+    // only with preserveAppPrefix off). Later versions keep them, so either
+    // outcome is fine.
+    for (const text of [
+      '1,\x1e# note\n',
+      '1, # note\n2',
+      '1(1700000000 /* note */)',
+    ]) {
+      const { formatted, refusal } = tryFormatCdn(text, seq);
+      if (formatted === null) expect(refusal).toBe('comments would be lost');
+      else expect(formatted).toContain('note');
+    }
+    // Comments that the library keeps are no reason to refuse
+    expect(formatCdn('[1, /* note */ 2]', seq)).toContain('note');
+  });
+
   it('reports data that would change', () => {
     expect(
       tryFormatCdn("float'7e01'", { ...defaults, floatFormat: 'decimal' })
@@ -303,6 +332,32 @@ describe('formatCdn (sequence mode)', () => {
     expect(formatCdn('1, 2 # same line\n# orphan\n\n/* x */', seq)).toBe(
       '1\n2 # same line\n# orphan\n/* x */\n'
     );
+  });
+
+  describe('with record separators (U+001E)', () => {
+    it('keeps the comments after the last item', () => {
+      expect(formatCdn('\x1e1\n# a\n\x1e# b\n\x1e/* c */', seq)).toBe(
+        '1\n# a\n# b\n/* c */\n'
+      );
+    });
+
+    it('keeps a record separator inside a comment', () => {
+      expect(formatCdn('\x1e1\n\x1e# a\x1eb', seq)).toBe('1\n# a\x1eb\n');
+    });
+
+    it('refuses to format when comments would be lost', () => {
+      expect(tryFormatCdn('\x1e1 # a', { ...seq, indent: '' })).toEqual({
+        formatted: null,
+        refusal: 'comments would be lost',
+      });
+    });
+
+    it('gives no reason when there are only comments', () => {
+      expect(tryFormatCdn('\x1e# a\n\x1e# b', seq)).toEqual({
+        formatted: null,
+        refusal: undefined,
+      });
+    });
   });
 
   it('returns null on a syntax error', () => {

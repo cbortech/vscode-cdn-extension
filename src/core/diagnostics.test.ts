@@ -84,6 +84,20 @@ describe('validateCdn (sequence mode)', () => {
     expect(diags[0].severity).toBe('warning');
     expect(diags[0].message).toMatch(/leading comma/);
   });
+
+  it('reads on after record separators (U+001E)', () => {
+    expect(validateCdn('\x1e1\n\x1e# note\n\x1e[2]\n', 'sequence')).toEqual([]);
+    expect(validateCdn('\x1e# note\n\x1e', 'sequence')).toEqual([]);
+    const diags = validateCdn('\x1e1\n\x1e[2, @]\n', 'sequence');
+    expect(diags).toHaveLength(1);
+    expect(diags[0]).toMatchObject({ severity: 'error', start: 8, end: 9 });
+  });
+
+  it('ends the underline at a record separator (U+001E)', () => {
+    const diags = validateCdn('[1]23\x1e4\x1e5', 'sequence');
+    expect(diags).toHaveLength(1);
+    expect(diags[0]).toMatchObject({ severity: 'warning', start: 3, end: 5 });
+  });
 });
 
 describe('validateCdn (extensions)', () => {
